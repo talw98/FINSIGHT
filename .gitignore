@@ -68,6 +68,9 @@ tmp/
 .DS_Store
 Thumbs.db
 
+# Local personal notes (never push to GitHub)
+docs/ENGINEERING_NOTES.md
+
 # IDE
 .vscode/
 .idea/
