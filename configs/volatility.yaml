@@ -1,0 +1,48 @@
+# FinSight secondary task configuration — 5-day realized volatility regime (High / Low)
+
+project:
+  name: finsight-volatility
+  seed: 42
+
+data:
+  tickers:
+    - SPY
+  start_date: "2010-01-01"
+  end_date: "2025-12-31"
+  interval: "1d"
+  auto_adjust: true
+  cache_dir: "data/raw"
+  processed_dir: "data/processed"
+
+task:
+  name: "volatility_regime"   # Binary: 1 = High realized vol, 0 = Low realized vol
+  window_length: 30
+  horizon: 5
+  stride: 1
+  return_threshold: 0.0
+  drop_neutral_zone: false
+  volatility_quantile: 0.5    # Quantile fit strictly on each training split
+
+split:
+  strategy: "walk_forward"
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  purge_gap: 35               # Mandatory purge gap >= W + H
+  walk_forward_mode: "expanding"
+  n_folds: 5
+  min_train_days: 756
+  val_days: 126
+  step_days: 126
+
+gaf:
+  input_representation: "log_returns"
+  mode: "both"
+  eps: 1.0e-12
+  dtype: "float32"
+
+serving:
+  model_source: "local"
+  mlflow_model_name: "finsight-volatility-cnn"
+  mlflow_model_alias: "production"
+  local_model_path: "models/production_volatility_model.pt"
