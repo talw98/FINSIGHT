@@ -68,7 +68,7 @@ def test_gaf_mathematical_invariants() -> None:
 
 @pytest.mark.parametrize(
     ("mode", "expected_channels"),
-    [("gasf", 1), ("gadf", 1), ("both", 2)],
+    [("gasf", 1), ("gadf", 1), ("both", 2), ("both_mag", 3), ("both_shock", 4)],
 )
 def test_gaf_output_shapes_for_1d_and_2d(mode: str, expected_channels: int) -> None:
     rng = np.random.default_rng(11)
@@ -82,6 +82,127 @@ def test_gaf_output_shapes_for_1d_and_2d(mode: str, expected_channels: int) -> N
     assert out_2d.shape == (8, expected_channels, 20, 20)
     assert out_1d.dtype == np.float32
     assert out_2d.dtype == np.float32
+
+
+def test_gaf_3ch_magnitude_invariants_scale_sensitivity_and_parity() -> None:
+    rng = np.random.default_rng(314)
+    windows = rng.normal(0.0, 0.01, size=(10, 30)).astype(np.float64)
+    windows[2, :] = 0.0  # Flat window inside batch
+    scale_mean = 0.0005
+    scale_std = 0.012
+
+    out_2ch = encode_gaf_numpy(windows, mode="both", dtype=np.float64)
+    out_3ch = encode_gaf_numpy(
+        windows,
+        mode="both_mag",
+        dtype=np.float64,
+        scale_mean=scale_mean,
+        scale_std=scale_std,
+    )
+    assert out_3ch.shape == (10, 3, 30, 30)
+    assert np.all(np.isfinite(out_3ch))
+
+    # Channels 0 & 1 match standard 2-ch GASF+GADF identically
+    np.testing.assert_array_equal(out_3ch[:, :2], out_2ch)
+
+    # Channel 2 (magnitude) is symmetric and strictly in [0, 1]
+    mag = out_3ch[:, 2]
+    assert float(mag.min()) >= 0.0
+    assert float(mag.max()) <= 1.0
+    np.testing.assert_allclose(mag, np.swapaxes(mag, -1, -2), rtol=0.0, atol=1e-12)
+
+    # Scale sensitivity: 10x larger volatility leaves GASF/GADF unchanged but increases magnitude ch
+    high_vol = 10.0 * windows
+    out_high = encode_gaf_numpy(
+        high_vol,
+        mode="both_mag",
+        dtype=np.float64,
+        scale_mean=0.0,
+        scale_std=scale_std,
+    )
+    out_low = encode_gaf_numpy(
+        windows,
+        mode="both_mag",
+        dtype=np.float64,
+        scale_mean=0.0,
+        scale_std=scale_std,
+    )
+    np.testing.assert_allclose(out_high[:, :2], out_low[:, :2], rtol=1e-10, atol=1e-10)
+    assert float(out_high[0, 2].mean()) > float(out_low[0, 2].mean())
+
+    # NumPy vs PyTorch parity & autograd finiteness for 3-ch both_mag
+    th_out = encode_gaf_torch(
+        torch.from_numpy(windows.astype(np.float32)),
+        mode="both_mag",
+        scale_mean=scale_mean,
+        scale_std=scale_std,
+    )
+    np.testing.assert_allclose(
+        th_out.numpy(),
+        out_3ch.astype(np.float32),
+        rtol=1e-6,
+        atol=1e-6,
+    )
+
+    x_grad = torch.tensor(windows[0], dtype=torch.float32, requires_grad=True)
+    y = encode_gaf_torch(x_grad, mode="both_mag", scale_mean=scale_mean, scale_std=scale_std)
+    y.pow(2).mean().backward()
+    assert x_grad.grad is not None
+    assert torch.isfinite(x_grad.grad).all()
+
+    # Invalid scale_std must raise
+    with pytest.raises(ValueError, match="scale_std"):
+        encode_gaf_numpy(windows, mode="both_mag", scale_std=0.0)
+
+
+def test_gaf_4ch_shock_non_saturation_asymmetry_and_parity() -> None:
+    """Verify log1p magnitude non-saturation, downside-shock asymmetry, and PyTorch parity."""
+    scale_mean = 0.0
+    scale_std = 0.01
+    # Purely positive vs purely negative shocks of identical magnitude
+    pos_window = np.full(20, 0.03, dtype=np.float64)
+    pos_window[0] = 0.06  # 6-sigma positive shock
+    neg_window = -pos_window  # 6-sigma negative shock
+    mild_window = np.full(20, 0.01, dtype=np.float64)
+    mild_window[0] = 0.02
+
+    batch = np.stack([pos_window, neg_window, mild_window], axis=0)
+    out = encode_gaf_numpy(
+        batch,
+        mode="both_shock",
+        dtype=np.float64,
+        scale_mean=scale_mean,
+        scale_std=scale_std,
+    )
+    assert out.shape == (3, 4, 20, 20)
+    assert np.all(np.isfinite(out))
+
+    # Channel 2 (log1p magnitude) is symmetric, >= 0, and strictly distinguishes 6-sigma vs 2-sigma
+    log_mag = out[:, 2]
+    assert float(log_mag.min()) >= 0.0
+    np.testing.assert_allclose(log_mag, np.swapaxes(log_mag, -1, -2), atol=1e-12)
+    assert float(log_mag[0, 0, 0]) > float(log_mag[2, 0, 0]) + 0.5
+
+    # Channel 3 (downside shock) is symmetric, 0 on purely positive shocks, positive on selloffs
+    down_shock = out[:, 3]
+    np.testing.assert_allclose(down_shock, np.swapaxes(down_shock, -1, -2), atol=1e-12)
+    np.testing.assert_allclose(down_shock[0], 0.0, atol=1e-12)
+    assert float(down_shock[1].mean()) > 1.0
+
+    # NumPy vs PyTorch parity + finite autograd
+    th_out = encode_gaf_torch(
+        torch.from_numpy(batch.astype(np.float32)),
+        mode="both_shock",
+        scale_mean=scale_mean,
+        scale_std=scale_std,
+    )
+    np.testing.assert_allclose(th_out.numpy(), out.astype(np.float32), rtol=1e-6, atol=1e-6)
+
+    x_grad = torch.tensor(neg_window, dtype=torch.float32, requires_grad=True)
+    y = encode_gaf_torch(x_grad, mode="both_shock", scale_mean=scale_mean, scale_std=scale_std)
+    y.pow(2).mean().backward()
+    assert x_grad.grad is not None
+    assert torch.isfinite(x_grad.grad).all()
 
 
 def test_flat_window_division_by_zero_guard_numpy_and_torch() -> None:

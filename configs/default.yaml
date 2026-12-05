@@ -29,12 +29,12 @@ split:
   val_ratio: 0.15
   test_ratio: 0.15
   purge_gap: 35               # Mandatory purge gap >= W + H (30 + 5 = 35)
-  # Walk-forward parameters (used when strategy == "walk_forward")
+  # Walk-forward parameters (used when strategy == "walk_forward"; 6 folds span 2015–2025)
   walk_forward_mode: "expanding"  # "expanding" | "rolling"
-  n_folds: 5
-  min_train_days: 756         # ~3 trading years
-  val_days: 126               # ~6 trading months per fold
-  step_days: 126
+  n_folds: 6
+  min_train_days: 1258        # ~5 trading years (2010–2014)
+  val_days: 420               # ~1.67 trading years (~385 out-of-sample windows/fold)
+  step_days: 460              # Disjoint outer folds spanning 2015–2025
 
 gaf:
   input_representation: "log_returns"  # "log_returns" | "prices"

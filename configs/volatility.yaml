@@ -30,14 +30,14 @@ split:
   test_ratio: 0.15
   purge_gap: 35               # Mandatory purge gap >= W + H
   walk_forward_mode: "expanding"
-  n_folds: 5
-  min_train_days: 756
-  val_days: 126
-  step_days: 126
+  n_folds: 6
+  min_train_days: 1258        # ~5 trading years (2010–2014)
+  val_days: 420               # ~1.67 trading years (~385 out-of-sample windows/fold)
+  step_days: 460              # Disjoint outer folds spanning 2015–2025
 
 gaf:
   input_representation: "log_returns"
-  mode: "both"
+  mode: "both_shock"
   eps: 1.0e-12
   dtype: "float32"
 

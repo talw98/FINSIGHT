@@ -66,7 +66,7 @@ class SplitConfig(BaseModel):
 
 class GAFConfig(BaseModel):
     input_representation: Literal["log_returns", "prices"] = "log_returns"
-    mode: Literal["gasf", "gadf", "both"] = "both"
+    mode: Literal["gasf", "gadf", "both", "both_mag", "both_shock"] = "both"
     eps: float = Field(default=1e-12, gt=0.0)
     dtype: Literal["float32", "float64"] = "float32"
 
