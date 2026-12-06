@@ -56,12 +56,20 @@ def test_config_rejects_invalid_split_ratios() -> None:
 
 
 def test_predict_request_schema_validation() -> None:
-    req = PredictRequest(prices=[100.0, 101.5, 102.0], ticker="SPY", include_gradcam=False)
-    assert req.include_gradcam is False
-    assert len(req.prices) == 3
+    valid_prices = [100.0 + i * 0.5 for i in range(31)]
+    req = PredictRequest(prices=valid_prices, ticker="SPY", include_vision_gradcam=False)
+    assert req.include_vision_gradcam is False
+    assert len(req.prices) == 31
 
-    with pytest.raises(ValidationError, match="finite positive"):
-        PredictRequest(prices=[100.0, -5.0, 102.0])
+    with pytest.raises(ValidationError):
+        PredictRequest(prices=[100.0] * 30)  # shorter than minimum W + 1 = 31
 
+    bad_neg = list(valid_prices)
+    bad_neg[5] = -5.0
     with pytest.raises(ValidationError, match="finite positive"):
-        PredictRequest(prices=[100.0, float("nan"), 102.0])
+        PredictRequest(prices=bad_neg)
+
+    bad_nan = list(valid_prices)
+    bad_nan[10] = float("nan")
+    with pytest.raises(ValidationError, match="finite positive"):
+        PredictRequest(prices=bad_nan)

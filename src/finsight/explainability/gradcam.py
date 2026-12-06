@@ -6,7 +6,7 @@ import base64
 import io
 import threading
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 import torch
@@ -16,6 +16,13 @@ from torch import nn
 TEMPORAL_ORIENTATION_NOTE = (
     "Top-left (0, 0) = oldest timestep in window; bottom-right (W-1, W-1) = most recent timestep."
 )
+
+
+@runtime_checkable
+class SupportsGradCAMTargetLayer(Protocol):
+    """Protocol for PyTorch models exposing a canonical Grad-CAM target layer."""
+
+    def get_gradcam_target_layer(self) -> nn.Module: ...
 
 
 @dataclass(frozen=True)
@@ -58,9 +65,8 @@ class ThreadSafeGradCAM:
         self.model = model
         if target_layer is not None:
             self.target_layer = target_layer
-        elif hasattr(model, "get_gradcam_target_layer"):
-            getter = model.get_gradcam_target_layer
-            layer = getter()
+        elif isinstance(model, SupportsGradCAMTargetLayer):
+            layer = model.get_gradcam_target_layer()
             if not isinstance(layer, nn.Module):
                 raise TypeError("get_gradcam_target_layer() did not return an nn.Module")
             self.target_layer = layer
