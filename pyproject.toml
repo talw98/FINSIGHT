@@ -92,5 +92,5 @@ mypy_path = "src:."
 packages = ["finsight", "backend"]
 
 [[tool.mypy.overrides]]
-module = ["yfinance.*", "pandas.*", "sklearn.*", "lightgbm.*", "scipy.*"]
+module = ["yfinance.*", "pandas.*", "sklearn.*", "lightgbm.*", "scipy.*", "mlflow.*", "matplotlib.*", "joblib.*"]
 ignore_missing_imports = true

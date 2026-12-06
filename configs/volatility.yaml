@@ -43,6 +43,12 @@ gaf:
 
 serving:
   model_source: "local"
-  mlflow_model_name: "finsight-volatility-cnn"
-  mlflow_model_alias: "production"
-  local_model_path: "models/production_volatility_model.pt"
+  mlflow_tracking_uri: "sqlite:///mlflow.db"
+  production_model_name: "finsight-volatility-logreg"
+  production_model_alias: "production"
+  local_production_path: "models/production_logreg.joblib"
+  local_production_meta_path: "models/production_logreg_meta.json"
+  vision_model_name: "finsight-volatility-vision"
+  vision_model_alias: "research-vision"
+  local_vision_path: "models/research_vision_resnet18.pt"
+  local_vision_meta_path: "models/research_vision_resnet18_meta.json"

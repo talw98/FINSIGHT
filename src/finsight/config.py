@@ -73,9 +73,21 @@ class GAFConfig(BaseModel):
 
 class ServingConfig(BaseModel):
     model_source: Literal["local", "mlflow"] = "local"
-    mlflow_model_name: str = "finsight-cnn"
+    mlflow_tracking_uri: str = "sqlite:///mlflow.db"
+    # Primary @production model (23-param Logistic Regression)
+    production_model_name: str = "finsight-volatility-logreg"
+    production_model_alias: str = "production"
+    local_production_path: str = "models/production_logreg.joblib"
+    local_production_meta_path: str = "models/production_logreg_meta.json"
+    # Companion @research-vision model (4-ch CIFAR-ResNet-18 + Grad-CAM)
+    vision_model_name: str = "finsight-volatility-vision"
+    vision_model_alias: str = "research-vision"
+    local_vision_path: str = "models/research_vision_resnet18.pt"
+    local_vision_meta_path: str = "models/research_vision_resnet18_meta.json"
+    # Legacy single-model keys retained for backward compatibility
+    mlflow_model_name: str = "finsight-volatility-logreg"
     mlflow_model_alias: str = "production"
-    local_model_path: str = "models/production_model.pt"
+    local_model_path: str = "models/production_logreg.joblib"
 
 
 class FinSightConfig(BaseModel):
