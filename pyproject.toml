@@ -35,7 +35,8 @@ serving = [
     "matplotlib>=3.8",
 ]
 ui = [
-    "streamlit>=1.35",
+    "streamlit>=1.42",
+    "plotly>=5.22",
     "httpx>=0.27",
 ]
 dev = [
@@ -89,8 +90,8 @@ no_implicit_optional = true
 warn_redundant_casts = true
 warn_unused_ignores = true
 mypy_path = "src:."
-packages = ["finsight", "backend"]
+packages = ["finsight", "backend", "frontend"]
 
 [[tool.mypy.overrides]]
-module = ["yfinance.*", "pandas.*", "sklearn.*", "lightgbm.*", "scipy.*", "mlflow.*", "matplotlib.*", "joblib.*"]
+module = ["yfinance.*", "pandas.*", "sklearn.*", "lightgbm.*", "scipy.*", "mlflow.*", "matplotlib.*", "joblib.*", "plotly.*"]
 ignore_missing_imports = true
