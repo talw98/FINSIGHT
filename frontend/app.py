@@ -59,7 +59,7 @@ def _render_sidebar_input() -> tuple[list[str], list[float], str, str] | None:
             options=list(label_map.keys()),
             index=0,
         )
-        sample = label_map[selected_label]
+        sample = label_map[selected_label] if selected_label is not None else samples[0]
         st.sidebar.caption(
             f"**{sample.start_date} → {sample.end_date}** · "
             f"Vol: **{sample.annualized_vol_pct:.1f}%** · "
