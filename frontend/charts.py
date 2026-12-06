@@ -122,46 +122,19 @@ def build_attributions_chart(
     return fig
 
 
-def build_latency_comparison_chart(prod_ms: float, vision_ms: float) -> go.Figure:
-    """Side-by-side latency bar chart comparing @production LogReg vs @research-vision ResNet-18."""
-    fig = go.Figure(
-        data=[
-            go.Bar(
-                x=[
-                    "@production LogReg\n(White-Box)",
-                    "@research-vision ResNet-18\n(4-ch GAF + Grad-CAM + PNG)",
-                ],
-                y=[prod_ms, vision_ms],
-                marker_color=["#0F4C81", "#E07A5F"],
-                text=[f"{prod_ms:.2f} ms", f"{vision_ms:.2f} ms"],
-                textposition="outside",
-            )
-        ]
-    )
-    fig.update_layout(
-        title="Live Request Latency Comparison (ms)",
-        yaxis_title="Latency (ms)",
-        height=300,
-        margin={"l": 10, "r": 10, "t": 42, "b": 20},
-    )
-    return fig
-
-
 def build_telemetry_latency_chart(
     prod_latency: dict[str, Any],
-    vision_latency: dict[str, Any],
+    vision_latency: dict[str, Any] | None = None,
 ) -> go.Figure:
-    """Grouped bar chart of rolling p50 / p95 / p99 latencies from GET /metrics."""
+    """Bar chart of rolling p50 / p95 / p99 latencies from GET /metrics.
+
+    Only renders a companion series if non-zero vision calls have been recorded by the backend.
+    """
     percentiles = ["p50", "p95", "p99"]
     prod_vals = [
         float(prod_latency.get("p50_ms", 0.0)),
         float(prod_latency.get("p95_ms", 0.0)),
         float(prod_latency.get("p99_ms", 0.0)),
-    ]
-    vis_vals = [
-        float(vision_latency.get("p50_ms", 0.0)),
-        float(vision_latency.get("p95_ms", 0.0)),
-        float(vision_latency.get("p99_ms", 0.0)),
     ]
 
     fig = go.Figure()
@@ -175,22 +148,32 @@ def build_telemetry_latency_chart(
             textposition="outside",
         )
     )
-    fig.add_trace(
-        go.Bar(
-            name="@research-vision Grad-CAM",
-            x=percentiles,
-            y=vis_vals,
-            marker_color="#E07A5F",
-            text=[f"{v:.2f} ms" for v in vis_vals],
-            textposition="outside",
+
+    has_vision_calls = vision_latency is not None and int(vision_latency.get("count", 0)) > 0
+    if has_vision_calls and vision_latency is not None:
+        vis_vals = [
+            float(vision_latency.get("p50_ms", 0.0)),
+            float(vision_latency.get("p95_ms", 0.0)),
+            float(vision_latency.get("p99_ms", 0.0)),
+        ]
+        fig.add_trace(
+            go.Bar(
+                name="@research-vision (API)",
+                x=percentiles,
+                y=vis_vals,
+                marker_color="#E07A5F",
+                text=[f"{v:.2f} ms" for v in vis_vals],
+                textposition="outside",
+            )
         )
-    )
+
     fig.update_layout(
         barmode="group",
         title="Rolling Serving Latency Percentiles (ms)",
         yaxis_title="Latency (ms)",
         height=330,
         margin={"l": 10, "r": 10, "t": 42, "b": 20},
+        showlegend=has_vision_calls,
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1.0},
     )
     return fig

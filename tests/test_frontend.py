@@ -20,6 +20,7 @@ from frontend.api_client import (
     FinSightAPIClient,
     ResearchVisionDisabledError,
 )
+from frontend.charts import build_telemetry_latency_chart
 from frontend.data_utils import (
     CSVValidationError,
     load_sample_windows,
@@ -313,6 +314,19 @@ def test_api_client_mocked_responses_and_errors() -> None:
     client_conn = httpx.Client(transport=httpx.MockTransport(_raise_conn))
     with pytest.raises(APIConnectionError, match="Unable to reach"):
         FinSightAPIClient("http://test-api", client=client_conn).health()
+
+
+def test_telemetry_latency_chart_hides_vision_series_when_zero_calls() -> None:
+    prod_lat = {"count": 5, "p50_ms": 0.95, "p95_ms": 1.05, "p99_ms": 1.12}
+    empty_vis = {"count": 0, "p50_ms": 0.0, "p95_ms": 0.0, "p99_ms": 0.0}
+
+    fig_prod_only = build_telemetry_latency_chart(prod_lat, empty_vis)
+    assert len(fig_prod_only.data) == 1
+    assert fig_prod_only.data[0].name == "@production LogReg"
+
+    active_vis = {"count": 2, "p50_ms": 98.0, "p95_ms": 105.0, "p99_ms": 110.0}
+    fig_both = build_telemetry_latency_chart(prod_lat, active_vis)
+    assert len(fig_both.data) == 2
 
 
 def test_streamlit_apptest_production_and_telemetry_tabs() -> None:
