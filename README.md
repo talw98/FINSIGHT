@@ -86,7 +86,7 @@ $$
 In Phase 3 & Phase 4 ablations, standard **2-channel GAF (`GASF + GADF`) collapsed to near-random performance** on volatility regime classification (`0.5158` WF AUC for Custom 2D CNN; `0.5615` for `CIFARResNet18`). The mathematical root cause is **exact positive scale invariance**:
 
 $$
-\text{GAF}(a \cdot x + b) = \text{GAF}(x) \quad \forall\, a > 0,\; b \in \mathbb{R}
+\text{GAF}(a \cdot x + b) = \text{GAF}(x) \quad \forall a > 0, \quad b \in \mathbb{R}
 $$
 
 Because per-window min-max normalization stretches every window onto `[-1, 1]`, a calm `3.5%` annualized-volatility bull market ("an ant") and an `82.7%` COVID crash ("an elephant") receive identical pixel intensity ranges in Channels 0 and 1, completely erasing return swing amplitude.
@@ -104,7 +104,7 @@ We then stack two additional pairwise spatial channels onto `(GASF, GADF)`:
 **Channel 2: Non-Saturating Log-Magnitude (`log1p`)**
 
 $$
-M_{i,j} = \log\!\left(1 + \frac{|z_i| + |z_j|}{2}\right) \ge 0
+M_{i,j} = \log\left(1 + \frac{|z_i| + |z_j|}{2}\right) \ge 0
 $$
 
 This replaces Phase 4's bounded `tanh` magnitude channel (`mode="both_mag"`, `0.7892` WF AUC) so extreme `5σ–8σ` crisis days do not saturate against moderate `2σ` chop.
@@ -112,7 +112,7 @@ This replaces Phase 4's bounded `tanh` magnitude channel (`mode="both_mag"`, `0.
 **Channel 3: Asymmetric Downside Shock (Financial Leverage Effect)**
 
 $$
-D_{i,j} = \log\!\left(1 + \frac{\max(-z_i, 0) + \max(-z_j, 0)}{2}\right) \ge 0
+D_{i,j} = \log\left(1 + \frac{\max(-z_i, 0) + \max(-z_j, 0)}{2}\right) \ge 0
 $$
 
 This isolates negative return shocks to capture the empirical **equity leverage effect**, where downside drawdowns trigger far stronger forward volatility clustering than rallies of equal magnitude.
