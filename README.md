@@ -1,4 +1,4 @@
-# FinSight — End-to-End Financial Volatility Regime Forecasting & GAF-CNN Research Platform
+# FinSight: Financial Volatility Regime Forecasting & GAF-CNN Applied AI Platform
 
 [![CI](https://github.com/talw98/FINSIGHT/actions/workflows/ci.yml/badge.svg)](https://github.com/talw98/FINSIGHT/actions/workflows/ci.yml)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
@@ -9,14 +9,14 @@
 ![Tests](https://img.shields.io/badge/tests-91%20passed-brightgreen)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
-**FinSight** is a production-grade Applied AI and Quantitative Research Engineering system investigating whether **2D Computer Vision representations of financial time series (Gramian Angular Fields + CNNs / ResNet-18 + Grad-CAM)** outperform classical tabular baselines—and demonstrating the engineering discipline to **promote the statistically validated winner to production** with leak-proof validation, faithful explainability, live drift telemetry, and sub-millisecond CPU serving.
+**FinSight** is an end-to-end **Applied AI & ML Engineering** system combining empirical Computer Vision research on financial time series with production model serving. It investigates whether **2D Computer Vision representations of 1D financial sequences (Gramian Angular Fields + CNNs / ResNet-18 + Grad-CAM)** outperform classical tabular baselines, and applies statistical hypothesis testing to **promote the validated winner to production** with leak-proof validation, faithful explainability, live drift telemetry, and sub-millisecond CPU serving.
 
 ---
 
 ## Executive Summary
 
 - **Empirical Research Finding:** Diagnosed why standard 2-channel GAF (`GASF + GADF`) fails on financial volatility (`0.5158–0.5615` walk-forward AUC) due to strict per-window scale invariance, then engineered a leak-free **4-channel `both_shock` representation** (`log1p` magnitude + asymmetric downside shock) that boosted a compact 700K-parameter `CIFARResNet18` by **+23.6 AUC points** (`0.5615 → 0.7974 ± 0.0469` mean per-fold AUC across 2015–2025, outperforming Logistic Regression during the 2020 COVID crash, inflation shock, and 2022 bear market folds).
-- **Formal Statistical Verdict (DeLong & Block Bootstrap):** Across **6 disjoint expanding walk-forward folds (`2,310` OOS SPY windows, 2015–2025)** with mandatory **`35`-day (`W + H`) purge gaps**, paired **DeLong** tests and a **2,000-replicate 20-day contiguous block bootstrap** proved that a **23-parameter L2 Logistic Regression** achieves significantly superior **pooled cross-regime calibration and ranking** (**`0.8240` pooled AUC**, **`0.1680` Brier**, **$p < 0.0001$** vs. ResNet-18; $p = 0.026$ AUC and $p = 0.009$ Brier vs. LightGBM).
+- **Formal Statistical Verdict (DeLong & Block Bootstrap):** Across **6 disjoint expanding walk-forward folds (`2,310` OOS SPY windows, 2015–2025)** with mandatory **`35`-day (`W + H`) purge gaps**, paired **DeLong** tests and a **2,000-replicate 20-day contiguous block bootstrap** showed that a **23-parameter L2 Logistic Regression** achieves significantly stronger **pooled cross-regime calibration and ranking** (**`0.8240` pooled AUC**, **`0.1680` Brier**, **`p < 0.0001`** vs. ResNet-18; `p = 0.026` AUC and `p = 0.009` Brier vs. LightGBM).
 - **Parsimony-First Production Architecture:** The streamlined live **Streamlit Community Cloud** app serves **`@production` Logistic Regression** (`0.96 ms` p50 CPU, exact white-box log-odds attributions, live `±3σ` / `[q05, q95]` drift monitoring, `< 120 MB` RAM via an 8 KB pure-NumPy standalone fallback when `API_BASE_URL` is unset). All **4-channel GAF, `CIFARResNet18`, thread-safe `8×8` Grad-CAM, and MLflow `@research-vision` alias** components remain cleanly decoupled and fully tested in `src/` and `backend/` behind `ENABLE_RESEARCH_VISION=true|false`.
 
 ---
@@ -52,10 +52,10 @@ flowchart LR
 
 ## 1. Research Rationale: Why Computer Vision for 1D Financial Time Series?
 
-Financial risk regimes are governed not only by recent summary statistics (such as 30-day standard deviation), but by **temporal structure across lags**: how an early selloff interacts with subsequent rebounds, whether volatility shocks cluster toward the end of a window, and whether downside jumps trigger persistent turbulence.
+Financial risk regimes depend not only on aggregated summary statistics (such as 30-day standard deviation), but also on **temporal structure across lags**: how an early selloff interacts with subsequent rebounds, whether volatility shocks cluster near the end of a window, and whether downside jumps trigger persistent turbulence.
 
-- **Core Hypothesis:** Transforming a 30-day rolling log-return sequence $\{r_1, \dots, r_{30}\}$ into a **$30 \times 30$ Gramian Angular Field (GAF)** matrix maps 1D temporal order onto a 2D spatial grid where pixel $(i, j)$ directly encodes the pairwise interaction between trading days $i$ and $j$.
-- **Why 2D Convolutions?** Unlike standard 1D convolutional kernels (which only couple locally adjacent days $t, t-1, t-2$) or collapsed tabular summaries, 2D spatial filters operating on a $30 \times 30$ GAF matrix have direct receptive-field access to **non-local pairwise lag correlations** across the entire lookback horizon—bridging proven Computer Vision backbones and spatial explainability (Grad-CAM) into quantitative regime detection.
+- **Core Hypothesis:** Transforming a 30-day rolling log-return sequence into a **`30×30` Gramian Angular Field (GAF)** matrix maps 1D temporal order onto a 2D spatial grid where pixel `(i, j)` directly encodes the pairwise interaction between trading days `i` and `j`.
+- **Why 2D Convolutions?** Unlike standard 1D convolutional kernels (which only couple locally adjacent days `t, t-1, t-2`) or collapsed tabular summaries, 2D spatial filters operating on a `30×30` GAF matrix have direct receptive-field access to **non-local pairwise lag correlations** across the entire lookback horizon. This bridges established Computer Vision backbones and spatial explainability (Grad-CAM) into financial time-series regime classification.
 
 ---
 
@@ -65,66 +65,97 @@ Rather than relying on `pyts` (which has recurring NumPy 2.x / scikit-learn comp
 
 ### 2.1 Exact Trigonometric Formulation (Channels 0 & 1)
 
-Given `31` consecutive split/dividend-adjusted closing prices $P_0, \dots, P_{30}$, we first compute $W = 30$ stationary daily log-returns $r_k = \ln(P_k / P_{k-1})$. Each window $x = (r_1, \dots, r_{30})$ is independently min-max scaled to $[-1, 1]$ (with flat windows $\text{span} \le 10^{-12}$ safely mapped to $\tilde{x}_k = 0 \implies \phi_k = \pi/2$):
+Given `31` consecutive split/dividend-adjusted closing prices $`P_0, \dots, P_{30}`$, we compute `W = 30` stationary daily log-returns $`r_k = \ln(P_k / P_{k-1})`$. Each window $`x = (r_1, \dots, r_{30})`$ is independently min-max scaled to `[-1, 1]` (with flat windows where $`\text{span} \le 10^{-12}`$ safely mapped to $`\tilde{x}_k = 0`$ and $`\phi_k = \pi / 2`$):
 
-$$\tilde{x}_k = \frac{2\big(x_k - \min(x)\big)}{\max(x) - \min(x)} - 1 \in [-1, 1], \qquad \phi_k = \arccos(\tilde{x}_k) \in [0, \pi]$$
+$$
+\tilde{x}_k = \frac{2\big(x_k - \min(x)\big)}{\max(x) - \min(x)} - 1 \in [-1, 1], \qquad \phi_k = \arccos(\tilde{x}_k) \in [0, \pi]
+$$
 
-Using $\cos(\phi_k) = \tilde{x}_k$ and $\sin(\phi_k) = \sqrt{1 - \tilde{x}_k^2} \ge 0$, the Gramian Angular Summation Field (**GASF**) and Gramian Angular Difference Field (**GADF**) reduce to exact, fast outer-product identities:
+Using $`\cos(\phi_k) = \tilde{x}_k`$ and $`\sin(\phi_k) = \sqrt{1 - \tilde{x}_k^2} \ge 0`$, the Gramian Angular Summation Field (**GASF**) and Gramian Angular Difference Field (**GADF**) reduce to exact, fast outer-product identities:
 
-$$\text{GASF}_{i,j} = \cos(\phi_i + \phi_j) = \tilde{x}_i \tilde{x}_j - \sqrt{1 - \tilde{x}_i^2}\sqrt{1 - \tilde{x}_j^2} \in [-1, 1] \quad \text{(symmetric)}$$
+$$
+\text{GASF}_{i,j} = \cos(\phi_i + \phi_j) = \tilde{x}_i \tilde{x}_j - \sqrt{1 - \tilde{x}_i^2}\sqrt{1 - \tilde{x}_j^2} \in [-1, 1] \quad (\text{symmetric})
+$$
 
-$$\text{GADF}_{i,j} = \sin(\phi_i - \phi_j) = \sqrt{1 - \tilde{x}_i^2}\tilde{x}_j - \tilde{x}_i\sqrt{1 - \tilde{x}_j^2} \in [-1, 1] \quad \text{(skew-symmetric, 0 diagonal)}$$
+$$
+\text{GADF}_{i,j} = \sin(\phi_i - \phi_j) = \sqrt{1 - \tilde{x}_i^2}\tilde{x}_j - \tilde{x}_i\sqrt{1 - \tilde{x}_j^2} \in [-1, 1] \quad (\text{skew-symmetric, 0 diagonal})
+$$
 
 ### 2.2 Diagnosing the Scale-Invariance Failure ("Ant vs. Elephant" Problem)
 
 In Phase 3 & Phase 4 ablations, standard **2-channel GAF (`GASF + GADF`) collapsed to near-random performance** on volatility regime classification (`0.5158` WF AUC for Custom 2D CNN; `0.5615` for `CIFARResNet18`). The mathematical root cause is **exact positive scale invariance**:
 
-$$\text{GAF}(a \cdot x + b) = \text{GAF}(x) \quad \forall\, a > 0,\, b \in \mathbb{R}$$
+$$
+\text{GAF}(a \cdot x + b) = \text{GAF}(x) \quad \forall\, a > 0,\; b \in \mathbb{R}
+$$
 
-Because per-window min-max normalization stretches every window onto $[-1, 1]$, a calm `3.5%` annualized-volatility bull market ("an ant") and an `82.7%` COVID crash ("an elephant") receive identical pixel intensity ranges in Channels 0 and 1—completely erasing return swing amplitude.
+Because per-window min-max normalization stretches every window onto `[-1, 1]`, a calm `3.5%` annualized-volatility bull market ("an ant") and an `82.7%` COVID crash ("an elephant") receive identical pixel intensity ranges in Channels 0 and 1, completely erasing return swing amplitude.
 
 ### 2.3 Domain-Driven 4-Channel Fix (`mode="both_shock"`)
 
-To restore amplitude without introducing look-ahead leakage, we standardize daily log-returns strictly using each training fold's scalar mean and standard deviation, $z_k = (r_k - \mu_{\text{train}}) / \sigma_{\text{train}}$, and stack two additional pairwise spatial channels onto `(GASF, GADF)`:
+To restore amplitude without introducing look-ahead leakage, we standardize daily log-returns strictly using each training fold's scalar mean and standard deviation:
 
-1. **Channel 2 — Non-Saturating Log-Magnitude (`log1p`):**
-   $$M_{i,j} = \log\!\left(1 + \frac{|z_i| + |z_j|}{2}\right) \ge 0$$
-   Replaces Phase 4's bounded $\tanh(\cdot)$ magnitude channel (`mode="both_mag"`, `0.7892` WF AUC) so extreme $5\sigma$–$8\sigma$ tail shocks do not saturate against moderate $2\sigma$ turbulence.
-2. **Channel 3 — Asymmetric Downside Shock (Financial Leverage Effect):**
-   $$D_{i,j} = \log\!\left(1 + \frac{\max(-z_i, 0) + \max(-z_j, 0)}{2}\right) \ge 0$$
-   Isolates negative return shocks to capture the well-established **equity leverage effect**, where downside drawdowns generate far more persistent forward volatility than upward rallies of equal magnitude.
+$$
+z_k = \frac{r_k - \mu_{\text{train}}}{\sigma_{\text{train}}}
+$$
+
+We then stack two additional pairwise spatial channels onto `(GASF, GADF)`:
+
+1. **Channel 2: Non-Saturating Log-Magnitude (`log1p`)**
+
+$$
+M_{i,j} = \log\!\left(1 + \frac{|z_i| + |z_j|}{2}\right) \ge 0
+$$
+
+   This replaces Phase 4's bounded `tanh` magnitude channel (`mode="both_mag"`, `0.7892` WF AUC) so extreme `5σ–8σ` crisis days do not saturate against moderate `2σ` chop.
+
+2. **Channel 3: Asymmetric Downside Shock (Financial Leverage Effect)**
+
+$$
+D_{i,j} = \log\!\left(1 + \frac{\max(-z_i, 0) + \max(-z_j, 0)}{2}\right) \ge 0
+$$
+
+   This isolates negative return shocks to capture the empirical **equity leverage effect**, where downside drawdowns trigger far stronger forward volatility clustering than rallies of equal magnitude.
 
 ![4-Channel GAF Regime Comparison](docs/assets/gaf_4ch_regime_comparison.png)
 
-**Controlled Ablation Result:** Upgrading from 2-channel GAF to 4-channel `both_shock` GAF on a compact 4× smaller **`CIFARResNet18` (`base_channels=16`, `700,578` params)** with purged inner-val temperature scaling ($T = 2.67$, $\tau = 0.49$) lifted mean 6-fold walk-forward ROC-AUC by **+23.6 points** (`0.5615 → 0.7974 ± 0.0469`), matched LightGBM's Brier (`0.1821`), beat LightGBM's F1 (`0.7177` vs. `0.7071`), and **outperformed Logistic Regression on all three major market-stress folds**: 2020 COVID crash (`0.8793`), post-COVID inflation shock (`0.8176`), and 2022 bear market (`0.7889`).
+**Controlled Ablation Result:** Upgrading from 2-channel GAF to 4-channel `both_shock` GAF on a compact 4× smaller **`CIFARResNet18` (`base_channels=16`, `700,578` params)** with purged inner-val temperature scaling (`T = 2.67`, threshold `0.49`) lifted mean 6-fold walk-forward ROC-AUC by **+23.6 points** (`0.5615 → 0.7974 ± 0.0469`), matched LightGBM's Brier (`0.1821`), beat LightGBM's F1 (`0.7177` vs. `0.7071`), and **outperformed Logistic Regression on all three major market-stress folds**: 2020 COVID crash (`0.8793`), post-COVID inflation shock (`0.8176`), and 2022 bear market (`0.7889`).
 
 ### 2.4 Why CIFAR-Stem ResNet-18 Preserves Faithful `8×8` Grad-CAM
 
-Standard `torchvision` ResNet-18 downsamples by $32\times$ (`7×7 stride=2` conv + `3×3 stride=2` maxpool + 4 residual stages), collapsing a $30 \times 30$ GAF image down to a **$1 \times 1$ feature map** before global pooling—completely destroying spatial localization and making Grad-CAM meaningless.
+Standard `torchvision` ResNet-18 downsamples by `32×` (`7×7 stride=2` conv + `3×3 stride=2` maxpool + 4 residual stages), collapsing a `30×30` GAF image down to a **`1×1` feature map** before global pooling, which destroys spatial localization and renders Grad-CAM unusable.
 
-[`CIFARResNet18`](src/finsight/models/resnet.py) replaces the stem with a **`3×3 stride=1` convolution (no initial maxpool)** and keeps **`stride=1` in `layer4`**, preserving an **`8×8` spatial feature map** (`30×30 → 30×30 → 15×15 → 8×8 → 8×8`) before bilinear upsampling to $30 \times 30$. [`ThreadSafeGradCAM`](src/finsight/explainability/gradcam.py) guards hook registration, forward/backward passes, and `try/finally` hook cleanup with a `threading.Lock` (verified under an 8-thread, 24-job `ThreadPoolExecutor` concurrency stress test) and renders headless PNG overlays via Matplotlib's thread-safe OO `FigureCanvasAgg`:
+[`CIFARResNet18`](src/finsight/models/resnet.py) replaces the stem with a **`3×3 stride=1` convolution (no initial maxpool)** and keeps **`stride=1` in `layer4`**, preserving an **`8×8` spatial feature map** (`30×30 → 30×30 → 15×15 → 8×8 → 8×8`) before bilinear upsampling to `30×30`. [`ThreadSafeGradCAM`](src/finsight/explainability/gradcam.py) guards hook registration, forward/backward passes, and `try/finally` hook cleanup with a `threading.Lock` (verified under an 8-thread, 24-job `ThreadPoolExecutor` concurrency stress test) and renders headless PNG overlays via Matplotlib's thread-safe OO `FigureCanvasAgg`:
 
 ![Faithful ResNet-18 Grad-CAM Across Market Regimes](docs/assets/gradcam_regime_comparison.png)
 
-*(Temporal orientation across all GAF & Grad-CAM figures: top-left `(0, 0)` corresponds to the oldest trading day $t-29$; bottom-right `(29, 29)` corresponds to the most recent trading day $t$. Grad-CAM maps strictly reflect ResNet-18's own calibrated `layer4` logits.)*
+*(Temporal orientation across all GAF & Grad-CAM figures: top-left `(0, 0)` corresponds to the oldest trading day `t-29`; bottom-right `(29, 29)` corresponds to the most recent trading day `t`. Grad-CAM maps strictly reflect ResNet-18's own calibrated `layer4` logits.)*
 
 ---
 
 ## 3. Target Selection & Zero-Leakage Protocol: Volatility Regime vs. 5-Day Direction
 
-Every sample maps a **30-day lookback window** ($W = 30$ daily log-returns from `31` `yfinance auto_adjust=True` closing prices) to a **5-trading-day forward horizon** ($H = 5$, exact $t \to t+H$ indexing—fixing an off-by-one bug present in the original technical specification).
+Every sample maps a **30-day lookback window** (`W = 30` daily log-returns from `31` `yfinance auto_adjust=True` closing prices) to a **5-trading-day forward horizon** (`H = 5`, exact `t → t + H` indexing, fixing an off-by-one bug from the original specification).
+
+For the `volatility_regime` task, 5-day forward annualized realized volatility is computed strictly from future daily log-returns:
+
+$$
+\hat{\sigma}_{t \to t+5} = \sqrt{\frac{252}{5}\sum_{j=1}^{5} r_{t+j}^2}
+$$
+
+Samples are binarized as `HIGH_VOL` (`1`) vs. `LOW_VOL` (`0`) against the 50th percentile fit **strictly on each training split** (`11.60%` annualized on the full production split).
 
 ### Leak-Proof Validation Guarantees ([`windowing.py`](src/finsight/data/windowing.py), [`walk_forward.py`](src/finsight/training/walk_forward.py))
-1. **Split Raw Prices First + Mandatory $W + H = 35$-Day Purge Gap:** Raw daily series are partitioned chronologically *before* sliding windows are generated, discarding `35` untouched trading days between every split boundary (`assert_no_temporal_leakage` verified at runtime and in `pytest`).
-2. **Purged Inner Early-Stopping & Calibration Tail:** Inside every expanding walk-forward fold, early stopping, temperature scaling ($T$), and F1 decision thresholds ($\tau$) are fit strictly on a purged 15% tail inside `fold.train`—zero peeking at outer test folds.
-3. **Train-Only Volatility Threshold:** For `volatility_regime`, realized 5-day annualized volatility $\hat{\sigma}_{t \to t+5} = \sqrt{\frac{252}{5}\sum_{j=1}^{5} r_{t+j}^2}$ is binarized against the 50th percentile fit **strictly on each training split** (`11.60%` annualized on the full production split).
+1. **Split Raw Prices First + Mandatory `W + H = 35`-Day Purge Gap:** Raw daily series are partitioned chronologically *before* sliding windows are generated, discarding `35` untouched trading days between every split boundary (`assert_no_temporal_leakage` verified at runtime and in `pytest`).
+2. **Purged Inner Early-Stopping & Calibration Tail:** Inside every expanding walk-forward fold, early stopping, temperature scaling (`T`), and F1 decision thresholds are fit strictly on a purged 15% tail inside `fold.train`, with zero peeking at outer test folds.
+3. **Train-Only Scaling & Thresholds:** Both the volatility median cutoff and the GAF Channel 2–3 return standardization statistics are fit strictly on training data and applied unchanged to validation and test splits.
 
 ### Why Volatility Clustering Beats Short-Horizon Direction
 
-| Task (`SPY`, 2015–2025, 6 Disjoint Expanding Folds, $N=2,310$) | Best Model | Walk-Forward ROC-AUC | Market Microstructure Explanation |
+| Task (`SPY`, 2015–2025, 6 Disjoint Expanding Folds, `N = 2,310`) | Best Model | Walk-Forward ROC-AUC | Empirical Explanation |
 |---|---|---:|---|
 | **5-Day Direction (`UP` / `DOWN`)** | Logistic Regression | `0.5252 ± 0.0380` | Liquid daily index returns closely approximate weak-form efficiency (near-random-walk); naive "always UP" gets 62–66% accuracy purely from secular bull drift. |
-| **5-Day Realized Volatility Regime (`HIGH_VOL` / `LOW_VOL`)** | LightGBM / LogReg / 4-ch ResNet-18 | **`0.7974 – 0.8076`** (`0.8240` pooled) | **Volatility clustering** (calm periods follow calm; shocks follow shocks) creates a persistent, strongly learnable out-of-sample regime signal. |
+| **5-Day Realized Volatility Regime (`HIGH_VOL` / `LOW_VOL`)** | LightGBM / LogReg / 4-ch ResNet-18 | **`0.7974 – 0.8076`** (`0.8240` pooled) | **Volatility clustering** (calm regimes follow calm; turbulent shocks cluster) creates a persistent, strongly learnable out-of-sample regime signal. |
 
 ---
 
@@ -132,7 +163,7 @@ Every sample maps a **30-day lookback window** ($W = 30$ daily log-returns from 
 
 ![FinSight Walk-Forward Benchmark and Parsimony Verdict](docs/assets/walk_forward_benchmark.png)
 
-### 4.1 Six-Fold Expanding Walk-Forward Ablation (`SPY`, 2015–2025, $N=2,310$ OOS Windows)
+### 4.1 Six-Fold Expanding Walk-Forward Ablation (`SPY`, 2015–2025, `N = 2,310` OOS Windows)
 
 | Model | Params | WF ROC-AUC (mean±std) | WF F1 (mean±std) | WF Acc (mean±std) | WF Brier (mean±std) | Net Sharpe (10 bps) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -148,22 +179,28 @@ Every sample maps a **30-day lookback window** ($W = 30$ daily log-returns from 
 
 ### 4.2 Formal Paired Significance Tests ([`scripts/evaluate_significance.py`](scripts/evaluate_significance.py))
 
-To account for overlapping 5-day horizons and serial return autocorrelation, we evaluated pooled OOS predictions ($N=2,310$) and strictly non-overlapping 5-day intervals ($N=462$) using exact **paired DeLong** tests and a **2,000-replicate contiguous block bootstrap** (`block_size = 20` trading days):
+To account for overlapping 5-day horizons and serial return autocorrelation, we evaluated pooled OOS predictions (`N = 2,310`) and strictly non-overlapping 5-day intervals (`N = 462`) using exact **paired DeLong** tests and a **2,000-replicate contiguous block bootstrap** (`block_size = 20` trading days):
 
-| Comparison (`A` vs `B`) | Pooled DeLong $\Delta$AUC ($p$) | Non-Overlap 5d DeLong $\Delta$AUC ($p$) | Block Bootstrap $\Delta$AUC [95% CI] ($p$) | Block Bootstrap $\Delta$Brier ($p$) | Verdict |
+| Comparison (`A` vs `B`) | Pooled DeLong ΔAUC (`p`) | Non-Overlap 5d DeLong ΔAUC (`p`) | Block Bootstrap ΔAUC [95% CI] (`p`) | Block Bootstrap ΔBrier (`p`) | Verdict |
 |---|---|---|---|---|---|
-| ResNet-18 vs **LogReg** | `-0.0712` ($z=-8.06$, **$p < 0.0001$**) | `-0.0925` ($z=-4.72$, **$p < 0.0001$**) | `-0.0712 [-0.1100, -0.0365]` (**$p < 0.0001$**) | `+0.0333` (**$p < 0.0001$**) | **LogReg decisively wins** |
-| ResNet-18 vs **LightGBM** | `-0.0463` ($z=-5.18$, **$p < 0.0001$**) | `-0.0736` ($z=-3.69$, $p = 0.0002$) | `-0.0463 [-0.0817, -0.0130]` ($p = 0.0070$) | `+0.0193` ($p = 0.0140$) | **LightGBM wins** |
-| **LogReg** vs LightGBM | **`+0.0248`** ($z=+4.45$, **$p < 0.0001$**) | `+0.0190` ($z=+1.53$, $p = 0.1260$) | **`+0.0248 [+0.0034, +0.0488]`** ($p = 0.0260$) | **`-0.0140`** ($p = 0.0090$) | **LogReg wins pooled & Brier** |
+| ResNet-18 vs **LogReg** | `-0.0712` (`z = -8.06`, **`p < 0.0001`**) | `-0.0925` (`z = -4.72`, **`p < 0.0001`**) | `-0.0712 [-0.1100, -0.0365]` (**`p < 0.0001`**) | `+0.0333` (**`p < 0.0001`**) | **LogReg decisively wins** |
+| ResNet-18 vs **LightGBM** | `-0.0463` (`z = -5.18`, **`p < 0.0001`**) | `-0.0736` (`z = -3.69`, `p = 0.0002`) | `-0.0463 [-0.0817, -0.0130]` (`p = 0.0070`) | `+0.0193` (`p = 0.0140`) | **LightGBM wins** |
+| **LogReg** vs LightGBM | **`+0.0248`** (`z = +4.45`, **`p < 0.0001`**) | `+0.0190` (`z = +1.53`, `p = 0.1260`) | **`+0.0248 [+0.0034, +0.0488]`** (`p = 0.0260`) | **`-0.0140`** (`p = 0.0090`) | **LogReg wins pooled & Brier** |
 
 ### 4.3 Engineering Discipline & Parsimony: Why Only `@production` Logistic Regression Runs in the Live UI
 
-A common portfolio antipattern is shipping a 700K-parameter deep vision network into production simply because deep learning sounds flashier—even after out-of-sample significance testing disproves its advantage. FinSight intentionally follows **production MLE parsimony**:
+A common ML portfolio antipattern is forcing a 700K-parameter deep vision model into a live web app simply because deep learning sounds flashier, even after formal out-of-sample significance testing disproves its advantage. FinSight intentionally follows **production ML engineering parsimony**:
 
-1. **Globally Calibrated Across Regimes ($p < 0.0001$):** Logistic Regression's convex 23-parameter fit stayed globally well-calibrated across all 6 market regimes (`0.8240` pooled AUC > `0.8045` mean-of-folds, `0.1680` Brier, zero random-seed variance), whereas `CIFARResNet18` dropped to `0.7528` pooled AUC (`0.2013` Brier) due to cross-fold probability drift.
+1. **Superior Cross-Regime Calibration (`p < 0.0001`):** Logistic Regression's convex 23-parameter fit remained globally calibrated across all 6 market regimes (`0.8240` pooled AUC > `0.8045` mean-of-folds, `0.1680` Brier, zero random-seed variance), whereas `CIFARResNet18` dropped to `0.7528` pooled AUC (`0.2013` Brier) due to cross-fold probability drift.
 2. **107×–230× Lower CPU Latency:** Serving `@production` Logistic Regression delivers **`0.96 ms` p50 (`1.07 ms` p99, `1,023 req/s`)** compared to `103.2 ms` p50 (`247.1 ms` p99) for ResNet-18 + Grad-CAM + PNG rendering.
-3. **100% Faithful Explainability (Zero Misattribution):** Every live prediction exposes an exact additive log-odds audit table ($\text{logit} = \beta_0 + \sum_{i=1}^{22} \beta_i \tilde{x}_i$, verified to `< 1e-8` against `decision_function`). We never misattribute a ResNet-18 Grad-CAM heatmap to a linear model's forecast.
-4. **Zero-OOM Cloud Deployment:** Keeping the live Streamlit Cloud UI focused on `@production` + Live Drift Telemetry lets the public app run in **`< 120 MB` RAM** using an 8 KB pure-NumPy standalone fallback (`frontend/production_logreg_weights.json`) with zero PyTorch container bloat—while the entire GAF + `CIFARResNet18` + thread-safe Grad-CAM stack remains cleanly decoupled in `src/`, `backend/`, and MLflow (`@research-vision`, `ENABLE_RESEARCH_VISION=true|false`) for offline research and API diagnostics.
+3. **100% Faithful White-Box Explainability:** Every live prediction exposes an exact additive log-odds audit table (verified to `< 1e-8` against `decision_function`):
+
+$$
+\text{logit}(x) = \beta_0 + \sum_{i=1}^{22} \beta_i \tilde{x}_i, \qquad P(\text{HIGH\_VOL} \mid x) = \frac{1}{1 + e^{-\text{logit}(x)}}
+$$
+
+   We never misattribute a neural network's Grad-CAM heatmap to a linear model's forecast.
+4. **Zero-OOM Cloud Deployment:** Keeping the live Streamlit Community Cloud UI focused on `@production` + Live Drift Telemetry lets the public app run in **`< 120 MB` RAM** using an 8 KB pure-NumPy standalone fallback ([`frontend/production_logreg_weights.json`](frontend/production_logreg_weights.json)) with zero PyTorch container bloat. Meanwhile, the entire GAF + `CIFARResNet18` + thread-safe Grad-CAM stack stays cleanly decoupled in `src/`, `backend/`, and MLflow (`@research-vision`, `ENABLE_RESEARCH_VISION=true|false`) for offline research and API diagnostics.
 
 ---
 
@@ -178,19 +215,19 @@ Measured on CPU (`Linux x86_64`, Python `3.10`, PyTorch `2.5.1`, 20 warm-up iter
 | `@research-vision` 4-ch ResNet-18 + `8×8` Grad-CAM | 200 | 7.60 | 7.44 | 8.10 | 10.24 | 131.6 |
 | `@research-vision` ResNet-18 + Grad-CAM + PNG | 100 | 109.30 | 103.18 | 108.75 | 247.07 | 9.1 |
 
-All modes beat the `< 500 ms` CPU target; Matplotlib PNG rendering accounts for ~93% of visual-mode latency, validating the opt-in `include_vision_gradcam=False` API default.
+All modes clear the `< 500 ms` CPU target; Matplotlib PNG rendering accounts for ~93% of visual-mode latency, validating the opt-in `include_vision_gradcam=False` API default.
 
 ---
 
 ## 6. Deployment & Quickstart
 
-### Option A — Streamlit Community Cloud (Zero-Config Live App)
+### Option A: Streamlit Community Cloud (Zero-Config Live App)
 - **Repository:** `talw98/FINSIGHT` · **Branch:** `main` · **Main file path:** `frontend/app.py`
-- **Dependencies:** Auto-installs from the lean root [`requirements.txt`](requirements.txt) (`streamlit`, `plotly`, `httpx`, `pandas`, `numpy` — `< 120 MB` RAM).
+- **Dependencies:** Auto-installs from the lean root [`requirements.txt`](requirements.txt) (`streamlit`, `plotly`, `httpx`, `pandas`, `numpy`, `< 120 MB` RAM).
 - **Standalone Fallback:** When `API_BASE_URL` is unset (default on Streamlit Cloud), `frontend/app.py` automatically runs [`StandaloneProductionEngine`](frontend/standalone_engine.py) backed by the committed 8 KB [`frontend/production_logreg_weights.json`](frontend/production_logreg_weights.json) (verified `< 1e-10` parity with scikit-learn `@production`), serving real forecasts, white-box log-odds attributions, and live session drift monitoring across 4 bundled historical SPY windows ([`frontend/sample_windows.json`](frontend/sample_windows.json)) or user-uploaded CSVs.
 - **Remote FastAPI Mode (Optional):** Set `API_BASE_URL = "https://<your-cloud-run-or-render-url>"` in Streamlit Cloud **Secrets** to switch automatically to remote HTTP serving.
 
-### Option B — Full Local Stack via Docker Compose (`MLflow + FastAPI + Streamlit`)
+### Option B: Full Local Stack via Docker Compose (`MLflow + FastAPI + Streamlit`)
 ```bash
 # 1. Export local artifacts once (if models/ is empty)
 python scripts/export_and_register.py --config configs/volatility.yaml --skip-mlflow
@@ -204,7 +241,7 @@ docker compose up --build
   docker run -p 8000:8000 -e ENABLE_RESEARCH_VISION=false -v "$(pwd)/models:/app/models:ro" finsight-api-lean
   ```
 
-### Option C — Local Development & Experiment Reproduction
+### Option C: Local Development & Experiment Reproduction
 ```bash
 pip install -e ".[all]"
 
@@ -230,9 +267,9 @@ python scripts/generate_readme_assets.py
 ## 7. Testing & Engineering Hygiene
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) enforces `ruff`, `mypy src backend frontend`, and **`91` `pytest` tests** on every push/PR, including ML-specific invariant tests:
-- **Zero-Leakage & Alignment Tests:** Verifies exact $t \to t+H$ indexing, mandatory `35`-day purge gaps (outer + inner early-stopping splits), and train-only volatility thresholds.
+- **Zero-Leakage & Alignment Tests:** Verifies exact `t → t + H` indexing, mandatory `35`-day purge gaps (outer + inner early-stopping splits), and train-only volatility thresholds.
 - **GAF & Autograd Invariants:** Verifies explicit trig equivalence, symmetry/skew-symmetry, flat-window stability, non-saturating 4-ch shock properties, NumPy/PyTorch parity, and finite endpoint gradients.
-- **Concurrency & Skew Invariants:** Proves thread-safe Grad-CAM across 8 concurrent threads (zero hook leaks or race conditions), bitwise training–serving feature/GAF equality across FastAPI, `< 1e-10` standalone-vs-sklearn parity, and headless Streamlit `AppTest` flows.
+- **Concurrency & Skew Invariants:** Proves thread-safe Grad-CAM across 8 concurrent threads (zero hook leaks or race conditions), bitwise training-serving feature/GAF equality across FastAPI, `< 1e-10` standalone-vs-sklearn parity, and headless Streamlit `AppTest` flows.
 
 ```bash
 ruff check src backend frontend scripts tests
