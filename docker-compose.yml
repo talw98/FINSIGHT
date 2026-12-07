@@ -1,0 +1,50 @@
+services:
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.19.0
+    ports:
+      - "5000:5000"
+    command:
+      - mlflow
+      - server
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "5000"
+      - --backend-store-uri
+      - "sqlite:////mlflow/mlflow.db"
+      - --default-artifact-root
+      - "/mlflow/artifacts"
+    volumes:
+      - mlflow_store:/mlflow
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        INSTALL_VISION: "true"
+    ports:
+      - "8000:8000"
+    environment:
+      MODEL_SOURCE: "${MODEL_SOURCE:-local}"
+      ENABLE_RESEARCH_VISION: "${ENABLE_RESEARCH_VISION:-true}"
+      MLFLOW_TRACKING_URI: "http://mlflow:5000"
+      FINSIGHT_CONFIG: "configs/volatility.yaml"
+    volumes:
+      - ./models:/app/models:ro
+    depends_on:
+      - mlflow
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "8501:8501"
+    environment:
+      API_BASE_URL: "http://backend:8000"
+    depends_on:
+      - backend
+
+volumes:
+  mlflow_store:

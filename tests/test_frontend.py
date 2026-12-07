@@ -28,6 +28,7 @@ from frontend.data_utils import (
     sample_window_to_csv_bytes,
     summarize_top_drivers_text,
 )
+from frontend.standalone_engine import StandaloneProductionEngine
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
@@ -365,8 +366,51 @@ def test_streamlit_apptest_production_and_telemetry_tabs() -> None:
         assert not at.exception, f"App raised exception in CSV upload mode: {at.exception}"
 
 
-def test_streamlit_apptest_unreachable_backend_graceful() -> None:
-    """When FastAPI is offline, app renders clear startup instructions without crashing."""
+def test_standalone_engine_predictions_drift_and_parity() -> None:
+    """Verify StandaloneProductionEngine exact additive math, shock drift alerts, and sklearn parity."""
+    engine = StandaloneProductionEngine()
+    assert engine.health()["model_source"] == "standalone"
+
+    samples = load_sample_windows()
+    for sample in samples:
+        res = engine.predict(list(sample.prices), ticker=sample.ticker)
+        assert res["model_alias"] == "production"
+        assert res["regime"] in ("LOW_VOL", "HIGH_VOL")
+        attr = res["attributions"]
+        reconstructed = attr["intercept"] + sum(c["contribution"] for c in attr["contributions"])
+        assert reconstructed == pytest.approx(attr["raw_logit"], abs=1e-10)
+        assert len(attr["contributions"]) == 22
+
+    # COVID crash window must trigger out-of-range volatility drift counters
+    m = engine.metrics()
+    assert m["predict_count"] == 4
+    assert m["drift"]["out_of_range_vol_count"] >= 1
+
+    # When local Phase 5 sklearn artifact exists, assert bit-for-bit numerical parity (< 1e-10)
+    local_joblib = PROJECT_ROOT / "models" / "production_logreg.joblib"
+    local_meta = PROJECT_ROOT / "models" / "production_logreg_meta.json"
+    if local_joblib.is_file() and local_meta.is_file():
+        from finsight.registry import ModelRegistryLoader
+
+        prod_bundle = ModelRegistryLoader(
+            model_source="local",
+            local_production_path=local_joblib,
+            local_production_meta_path=local_meta,
+        ).load_production()
+        for sample in samples:
+            standalone_res = engine.predict(list(sample.prices), ticker=sample.ticker)
+            sklearn_res = prod_bundle.predict_from_prices(list(sample.prices))
+            assert standalone_res["regime"] == sklearn_res["label"]
+            assert standalone_res["probability_high_vol"] == pytest.approx(
+                sklearn_res["probabilities"]["HIGH_VOL"], abs=1e-10
+            )
+            assert standalone_res["attributions"]["raw_logit"] == pytest.approx(
+                sklearn_res["attributions"]["raw_logit"], abs=1e-10
+            )
+
+
+def test_streamlit_apptest_unreachable_backend_falls_back_to_standalone() -> None:
+    """When FastAPI is offline/unset (Streamlit Cloud), app falls back seamlessly to standalone mode."""
     with patch.object(
         FinSightAPIClient,
         "health",
@@ -374,6 +418,11 @@ def test_streamlit_apptest_unreachable_backend_graceful() -> None:
     ):
         at = AppTest.from_file(str(FRONTEND_DIR / "app.py"), default_timeout=15)
         at.run()
-        assert not at.exception
-        err_texts = [el.value for el in at.error]
-        assert any("Cannot connect" in txt for txt in err_texts)
+        assert not at.exception, f"Standalone fallback raised exception: {at.exception}"
+        assert len(at.tabs) == 2
+        info_texts = [el.value for el in at.sidebar.info]
+        assert any("Standalone Cloud Mode" in txt for txt in info_texts)
+        metric_labels = {m.label for m in at.metric}
+        assert {"Predicted Regime", "High-Vol Prob.", "Active Model", "Latency"}.issubset(
+            metric_labels
+        )

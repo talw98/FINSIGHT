@@ -1,0 +1,7 @@
+# Minimal dependencies for Streamlit Community Cloud (main file: frontend/app.py)
+# Strictly HTTP-only + embedded pure-NumPy @production fallback (zero torch/sklearn/mlflow).
+streamlit>=1.42,<2.0
+plotly>=5.22,<8.0
+httpx>=0.27,<1.0
+pandas>=2.1,<3.0
+numpy>=1.26,<3.0

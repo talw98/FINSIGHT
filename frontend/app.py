@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pandas as pd
 import streamlit as st
@@ -34,11 +35,52 @@ from frontend.data_utils import (  # noqa: E402
     sample_window_to_csv_bytes,
     summarize_top_drivers_text,
 )
+from frontend.standalone_engine import StandaloneProductionEngine  # noqa: E402
+
+
+class InferenceBackend(Protocol):
+    """Common interface satisfied by ``FinSightAPIClient`` and ``StandaloneProductionEngine``."""
+
+    def health(self) -> dict[str, Any]: ...
+
+    def predict(
+        self,
+        prices: list[float],
+        *,
+        ticker: str | None = None,
+        include_vision_gradcam: bool = False,
+        top_k_features: int = 5,
+    ) -> dict[str, Any]: ...
+
+    def metrics(self) -> dict[str, Any]: ...
 
 
 def _window_fingerprint(prices: list[float], ticker: str) -> str:
     payload = json.dumps({"ticker": ticker, "prices": [round(p, 6) for p in prices]}).encode()
     return hashlib.sha256(payload).hexdigest()[:16]
+
+
+def _resolve_api_base_url() -> str | None:
+    """Resolve optional API_BASE_URL from environment variable or Streamlit Cloud secrets."""
+    env_url = os.getenv("API_BASE_URL", "").strip()
+    if env_url:
+        return env_url
+    try:
+        secret_url = str(st.secrets.get("API_BASE_URL", "")).strip()
+        if secret_url:
+            return secret_url
+    except Exception:
+        pass
+    return None
+
+
+def _get_standalone_engine() -> StandaloneProductionEngine:
+    key = "finsight_standalone_engine"
+    engine = st.session_state.get(key)
+    if not isinstance(engine, StandaloneProductionEngine):
+        engine = StandaloneProductionEngine()
+        st.session_state[key] = engine
+    return engine
 
 
 def _render_sidebar_input() -> tuple[list[str], list[float], str, str] | None:
@@ -127,31 +169,42 @@ def _render_sidebar_input() -> tuple[list[str], list[float], str, str] | None:
     )
 
 
-def _render_sidebar_health(client: FinSightAPIClient) -> dict[str, Any] | None:
+def _resolve_backend_and_render_health() -> tuple[InferenceBackend, dict[str, Any]]:
+    """Probe FastAPI backend first; seamlessly fall back to embedded @production LogReg on Cloud."""
     st.sidebar.divider()
-    try:
-        health = client.health()
-    except APIConnectionError as exc:
-        with st.sidebar.expander("Backend Health — Offline", expanded=True):
-            st.error("API Unreachable")
-            st.caption(f"Endpoint: `{client.base_url}`")
-            st.caption(str(exc))
-        return None
-    except APIClientError as exc:
-        with st.sidebar.expander("Backend Health — Error", expanded=True):
-            st.warning("API Error")
-            st.caption(str(exc))
-        return None
+    configured_url = _resolve_api_base_url()
+    probe_url = configured_url or "http://localhost:8000"
+    api_client = FinSightAPIClient(base_url=probe_url, timeout=2.5)
 
-    with st.sidebar.expander("Backend Health — Connected", expanded=False):
-        st.success("Connected (`200 OK`)")
-        st.markdown(f"**Source:** `{health.get('model_source', 'unknown')}`")
-        st.markdown(f"**Task:** `{health.get('task', 'volatility_regime')}`")
-        st.markdown(
-            f"**@{health.get('production_alias', 'production')}:** "
-            f"`{health.get('production_model_version', 'N/A')}`"
-        )
-    return health
+    try:
+        health = api_client.health()
+        with st.sidebar.expander("Backend Health — Connected", expanded=False):
+            st.success("FastAPI Connected (`200 OK`)")
+            st.markdown(f"**Endpoint:** `{api_client.base_url}`")
+            st.markdown(f"**Source:** `{health.get('model_source', 'unknown')}`")
+            st.markdown(f"**Task:** `{health.get('task', 'volatility_regime')}`")
+            st.markdown(
+                f"**@{health.get('production_alias', 'production')}:** "
+                f"`{health.get('production_model_version', 'N/A')}`"
+            )
+        return api_client, health
+    except (APIConnectionError, APIClientError) as exc:
+        engine = _get_standalone_engine()
+        health = engine.health()
+        with st.sidebar.expander("Backend Health — Standalone Cloud", expanded=False):
+            st.info(
+                "Running in **Standalone Cloud Mode** (embedded 23-param `@production` LogReg)."
+            )
+            st.markdown(f"**Model:** `{health['production_model_version']}`")
+            st.markdown(f"**Task:** `{health['task']}`")
+            if configured_url:
+                st.caption(f"Configured `API_BASE_URL` (`{configured_url}`) was unreachable: {exc}")
+            else:
+                st.caption(
+                    "Set `API_BASE_URL` in Streamlit Secrets or run FastAPI locally on port 8000 "
+                    "to switch automatically to remote HTTP serving."
+                )
+        return engine, health
 
 
 def _render_production_tab(
@@ -247,7 +300,7 @@ def _render_production_tab(
         st.dataframe(contrib_df, width="stretch", hide_index=True)
 
 
-def _render_telemetry_tab(client: FinSightAPIClient) -> None:
+def _render_telemetry_tab(backend: InferenceBackend) -> None:
     top_l, top_r = st.columns([3, 1])
     with top_l:
         st.subheader("Live Telemetry & Input Drift Monitor")
@@ -255,7 +308,7 @@ def _render_telemetry_tab(client: FinSightAPIClient) -> None:
         st.button("Refresh Telemetry", width="stretch", key="refresh_telemetry_btn")
 
     try:
-        metrics = client.metrics()
+        metrics = backend.metrics()
     except APIClientError as exc:
         st.error(f"Could not fetch `/metrics`: {exc}")
         return
@@ -366,22 +419,9 @@ def main() -> None:
         "with exact log-odds feature attributions and live input drift telemetry."
     )
 
-    client = FinSightAPIClient()
     # Input controls & CSV uploader at the very top of sidebar; Backend Health tucked below
     selected_window = _render_sidebar_input()
-    health = _render_sidebar_health(client)
-
-    if health is None:
-        with st.container(border=True):
-            st.error("Cannot connect to the FinSight FastAPI backend.")
-            st.markdown(
-                f"Expected API at **`{client.base_url}`**. Start the backend locally with:\n\n"
-                "```bash\n"
-                "uvicorn backend.app.main:app --host 0.0.0.0 --port 8000\n"
-                "```\n"
-                "Or set `API_BASE_URL` to point to a deployed FinSight API instance."
-            )
-        return
+    backend, _health = _resolve_backend_and_render_health()
 
     if selected_window is None:
         st.info(
@@ -397,9 +437,9 @@ def main() -> None:
     cached_prod: dict[str, Any] | None = st.session_state.get(prod_cache_key)
     if cached_prod is None or cached_prod.get("window_sig") != window_sig:
         try:
-            prod_resp = client.predict(prices, ticker=ticker, include_vision_gradcam=False)
-        except APIValidationError as exc:
-            st.error(f"Input rejected by backend validation: {exc}")
+            prod_resp = backend.predict(prices, ticker=ticker, include_vision_gradcam=False)
+        except (APIValidationError, ValueError) as exc:
+            st.error(f"Input rejected by validation: {exc}")
             return
         except APIClientError as exc:
             st.error(f"Production inference request failed: {exc}")
@@ -425,7 +465,7 @@ def main() -> None:
         )
 
     with tab_metrics:
-        _render_telemetry_tab(client)
+        _render_telemetry_tab(backend)
 
 
 if __name__ == "__main__":
