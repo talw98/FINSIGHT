@@ -17,7 +17,9 @@ from finsight.features import extract_tabular_features
 from finsight.models import CIFARResNet18, LightGBMBaseline, LogisticRegressionBaseline
 from finsight.training import (
     TrainConfig,
+    aggregate_fold_reports,
     apply_temperature_scaling,
+    evaluate_predictions,
     fit_temperature_and_threshold,
     paired_block_bootstrap,
     paired_delong_test,
@@ -31,6 +33,27 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(na
 logger = logging.getLogger("evaluate_significance")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _trailing_vol_persistence_probs(
+    train_windows: np.ndarray,
+    test_windows: np.ndarray,
+    *,
+    vol_threshold: float,
+    lookback_days: int | None = None,
+) -> np.ndarray:
+    """Zero-parameter trailing realized volatility persistence baseline.
+
+    Uses annualized RMS daily log-returns over the trailing ``lookback_days`` (or full
+    window if ``None``), mapped monotonically through a sigmoid centered at the training
+    fold's volatility threshold so ``prob >= 0.5`` iff ``trailing_vol >= vol_threshold``.
+    """
+    sl = slice(-lookback_days, None) if lookback_days is not None else slice(None)
+    tr_vol = np.sqrt(np.mean(np.square(train_windows[:, sl]), axis=1) * 252.0)
+    te_vol = np.sqrt(np.mean(np.square(test_windows[:, sl]), axis=1) * 252.0)
+    tr_std = max(float(np.std(tr_vol, ddof=1)), 1e-8)
+    probs: np.ndarray = 1.0 / (1.0 + np.exp(-(te_vol - vol_threshold) / tr_std))
+    return probs
 
 
 def _resolve_path(path_str: str) -> Path:
@@ -94,9 +117,16 @@ def main() -> None:
         "Pure Vision ResNet-18 (4-ch, bc=16 + Cal)",
         "Logistic Regression",
         "LightGBM",
+        "Trailing 30d Vol Persistence (0 params)",
+        "Trailing 5d Vol Persistence (0 params)",
     ]
     pooled_probs: dict[str, list[np.ndarray]] = {k: [] for k in model_keys}
     non_overlap_probs: dict[str, list[np.ndarray]] = {k: [] for k in model_keys}
+    persistence_fold_reports: dict[str, list[dict[str, float | int]]] = {
+        "Trailing 30d Vol Persistence (0 params)": [],
+        "Trailing 5d Vol Persistence (0 params)": [],
+    }
+    prices_full = df["Close"].to_numpy(dtype=np.float64)
 
     for fold in folds:
         inner_train, inner_val = split_train_for_early_stopping(
@@ -164,6 +194,39 @@ def main() -> None:
         cal = fit_temperature_and_threshold(val_logits, y_va)
         p_r18 = apply_temperature_scaling(test_logits, temperature=cal.temperature)[:, 1]
 
+        # 4. Zero-parameter trailing realized volatility persistence heuristics (30d and 5d)
+        assert fold.train.volatility_threshold is not None
+        vol_thresh = float(fold.train.volatility_threshold)
+        p_pers_30d = _trailing_vol_persistence_probs(
+            fold.train.windows,
+            outer_test.windows,
+            vol_threshold=vol_thresh,
+            lookback_days=None,
+        )
+        p_pers_5d = _trailing_vol_persistence_probs(
+            fold.train.windows,
+            outer_test.windows,
+            vol_threshold=vol_thresh,
+            lookback_days=5,
+        )
+
+        fut_rets = (
+            prices_full[outer_test.future_indices] - prices_full[outer_test.decision_indices]
+        ) / prices_full[outer_test.decision_indices]
+        for pers_name, pers_probs in [
+            ("Trailing 30d Vol Persistence (0 params)", p_pers_30d),
+            ("Trailing 5d Vol Persistence (0 params)", p_pers_5d),
+        ]:
+            rep = evaluate_predictions(
+                y_te,
+                pers_probs,
+                fut_rets,
+                task="volatility_regime",
+                horizon=horizon,
+                cost_bps=10.0,
+            )
+            persistence_fold_reports[pers_name].append(rep.to_dict())
+
         pooled_y.append(y_te)
         non_overlap_y.append(y_te[::horizon])
 
@@ -171,16 +234,20 @@ def main() -> None:
             ("Pure Vision ResNet-18 (4-ch, bc=16 + Cal)", p_r18),
             ("Logistic Regression", p_logreg),
             ("LightGBM", p_lgbm),
+            ("Trailing 30d Vol Persistence (0 params)", p_pers_30d),
+            ("Trailing 5d Vol Persistence (0 params)", p_pers_5d),
         ]:
             pooled_probs[name].append(probs)
             non_overlap_probs[name].append(probs[::horizon])
 
         logger.info(
-            "Fold %d OOS AUC | R18=%.4f | LogReg=%.4f | LGBM=%.4f",
+            "Fold %d OOS AUC | R18=%.4f | LogReg=%.4f | LGBM=%.4f | Pers30d=%.4f | Pers5d=%.4f",
             fold.fold_id,
             roc_auc_score(y_te, p_r18),
             roc_auc_score(y_te, p_logreg),
             roc_auc_score(y_te, p_lgbm),
+            roc_auc_score(y_te, p_pers_30d),
+            roc_auc_score(y_te, p_pers_5d),
         )
 
     y_all = np.concatenate(pooled_y)
@@ -202,7 +269,14 @@ def main() -> None:
         ("Pure Vision ResNet-18 (4-ch, bc=16 + Cal)", "Logistic Regression"),
         ("Pure Vision ResNet-18 (4-ch, bc=16 + Cal)", "LightGBM"),
         ("Logistic Regression", "LightGBM"),
+        ("Logistic Regression", "Trailing 30d Vol Persistence (0 params)"),
+        ("Logistic Regression", "Trailing 5d Vol Persistence (0 params)"),
     ]
+
+    persistence_wf_summary = {
+        k: aggregate_fold_reports(k, 0, reps).to_dict()
+        for k, reps in persistence_fold_reports.items()
+    }
 
     comparisons: list[dict[str, Any]] = []
     for idx, (model_a, model_b) in enumerate(pairs):
@@ -233,6 +307,7 @@ def main() -> None:
         "n_non_overlapping": int(y_no.shape[0]),
         "block_size": args.block_size,
         "n_bootstrap": args.n_bootstrap,
+        "persistence_walk_forward_metrics": persistence_wf_summary,
         "pooled_model_metrics": pooled_summary,
         "pairwise_comparisons": comparisons,
     }
@@ -240,6 +315,20 @@ def main() -> None:
     out_path = _resolve_path(cfg.data.processed_dir) / "phase4b_significance_results.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    print("\n### Trailing Realized Volatility Persistence Baselines (6-Fold Walk-Forward)")
+    print(
+        "| Model | Params | WF ROC-AUC (mean±std) | WF F1 (mean±std) | WF Acc (mean±std) | WF Brier (mean±std) | Net Sharpe (10 bps) |"
+    )
+    print("|---|---:|---:|---:|---:|---:|---:|")
+    for k, s in persistence_wf_summary.items():
+        print(
+            f"| {k} | 0 | {s['roc_auc_mean']:.4f} ± {s['roc_auc_std']:.4f} | "
+            f"{s['f1_mean']:.4f} ± {s['f1_std']:.4f} | "
+            f"{s['accuracy_mean']:.4f} ± {s['accuracy_std']:.4f} | "
+            f"{s['brier_mean']:.4f} ± {s['brier_std']:.4f} | "
+            f"{s['net_sharpe_mean']:.3f} ± {s['net_sharpe_std']:.3f} |"
+        )
 
     print("\n### Pooled OOS Summary (6 Folds, 2015–2025)")
     print(

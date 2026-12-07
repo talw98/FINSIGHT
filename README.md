@@ -15,7 +15,7 @@
 
 ## Executive Summary
 
-- **Empirical Research Finding:** Diagnosed why standard 2-channel GAF (`GASF + GADF`) fails on financial volatility (`0.5158–0.5615` walk-forward AUC) due to strict per-window scale invariance, then engineered a leak-free **4-channel `both_shock` representation** (`log1p` magnitude + asymmetric downside shock) that boosted a compact 700K-parameter `CIFARResNet18` by **+23.6 AUC points** (`0.5615 → 0.7974 ± 0.0469` mean per-fold AUC across 2015–2025, outperforming Logistic Regression during the 2020 COVID crash, inflation shock, and 2022 bear market folds).
+- **Empirical Research Finding:** Diagnosed why standard 2-channel GAF (`GASF + GADF`) fails on financial volatility (`0.5158–0.5615` walk-forward AUC) due to strict per-window scale invariance, then engineered a leak-free **4-channel `both_shock` representation** (`log1p` magnitude + asymmetric downside shock) that boosted a compact 700K-parameter `CIFARResNet18` by **+23.6 AUC points** (`0.5615 → 0.7974 ± 0.0469` mean per-fold AUC across 2015–2025, with modest single-fold lifts on certain stress folds such as the 2022 bear market, while Logistic Regression won decisively overall).
 - **Formal Statistical Verdict (DeLong & Block Bootstrap):** Across **6 disjoint expanding walk-forward folds (`2,310` OOS SPY windows, 2015–2025)** with mandatory **`35`-day (`W + H`) purge gaps**, paired **DeLong** tests and a **2,000-replicate 20-day contiguous block bootstrap** showed that a **23-parameter L2 Logistic Regression** achieves significantly stronger **pooled cross-regime calibration and ranking** (**`0.8240` pooled AUC**, **`0.1680` Brier**, **`p < 0.0001`** vs. ResNet-18; `p = 0.026` AUC and `p = 0.009` Brier vs. LightGBM).
 - **Parsimony-First Production Architecture:** The streamlined live **Streamlit Community Cloud** app serves **`@production` Logistic Regression** (`0.96 ms` p50 CPU, exact white-box log-odds attributions, live `±3σ` / `[q05, q95]` drift monitoring, `< 120 MB` RAM via an 8 KB pure-NumPy standalone fallback when `API_BASE_URL` is unset). All **4-channel GAF, `CIFARResNet18`, thread-safe `8×8` Grad-CAM, and MLflow `@research-vision` alias** components remain cleanly decoupled and fully tested in `src/` and `backend/` behind `ENABLE_RESEARCH_VISION=true|false`.
 
@@ -101,25 +101,25 @@ $$
 
 We then stack two additional pairwise spatial channels onto `(GASF, GADF)`:
 
-1. **Channel 2: Non-Saturating Log-Magnitude (`log1p`)**
+**Channel 2: Non-Saturating Log-Magnitude (`log1p`)**
 
 $$
 M_{i,j} = \log\!\left(1 + \frac{|z_i| + |z_j|}{2}\right) \ge 0
 $$
 
-   This replaces Phase 4's bounded `tanh` magnitude channel (`mode="both_mag"`, `0.7892` WF AUC) so extreme `5σ–8σ` crisis days do not saturate against moderate `2σ` chop.
+This replaces Phase 4's bounded `tanh` magnitude channel (`mode="both_mag"`, `0.7892` WF AUC) so extreme `5σ–8σ` crisis days do not saturate against moderate `2σ` chop.
 
-2. **Channel 3: Asymmetric Downside Shock (Financial Leverage Effect)**
+**Channel 3: Asymmetric Downside Shock (Financial Leverage Effect)**
 
 $$
 D_{i,j} = \log\!\left(1 + \frac{\max(-z_i, 0) + \max(-z_j, 0)}{2}\right) \ge 0
 $$
 
-   This isolates negative return shocks to capture the empirical **equity leverage effect**, where downside drawdowns trigger far stronger forward volatility clustering than rallies of equal magnitude.
+This isolates negative return shocks to capture the empirical **equity leverage effect**, where downside drawdowns trigger far stronger forward volatility clustering than rallies of equal magnitude.
 
 ![4-Channel GAF Regime Comparison](docs/assets/gaf_4ch_regime_comparison.png)
 
-**Controlled Ablation Result:** Upgrading from 2-channel GAF to 4-channel `both_shock` GAF on a compact 4× smaller **`CIFARResNet18` (`base_channels=16`, `700,578` params)** with purged inner-val temperature scaling (`T = 2.67`, threshold `0.49`) lifted mean 6-fold walk-forward ROC-AUC by **+23.6 points** (`0.5615 → 0.7974 ± 0.0469`), matched LightGBM's Brier (`0.1821`), beat LightGBM's F1 (`0.7177` vs. `0.7071`), and **outperformed Logistic Regression on all three major market-stress folds**: 2020 COVID crash (`0.8793`), post-COVID inflation shock (`0.8176`), and 2022 bear market (`0.7889`).
+**Ablation & Iterative Refinement Result:** In a controlled single-variable ablation holding the `bc=32` `CIFARResNet18` architecture fixed, adding Channel 2 (`2-ch → 3-ch`) lifted mean 6-fold walk-forward ROC-AUC by **+22.8 points** (`0.5615 → 0.7892 ± 0.0453`). A subsequent **iterative refinement** combining 4-channel `both_shock` GAF, a 4× smaller **`base_channels=16`** backbone (`700,578` params), and purged inner-val temperature scaling (`T = 2.67`, threshold `0.49`) reached **`0.7974 ± 0.0469`** mean fold AUC, matching LightGBM's Brier (`0.1821`), beating LightGBM's F1 (`0.7177` vs. `0.7071`), and showing modest single-fold lifts on certain stress folds (such as the 2022 bear market fold), while Logistic Regression won decisively overall on pooled out-of-sample AUC and calibration.
 
 ### 2.4 Why CIFAR-Stem ResNet-18 Preserves Faithful `8×8` Grad-CAM
 
@@ -165,17 +165,21 @@ Samples are binarized as `HIGH_VOL` (`1`) vs. `LOW_VOL` (`0`) against the 50th p
 
 ### 4.1 Six-Fold Expanding Walk-Forward Ablation (`SPY`, 2015–2025, `N = 2,310` OOS Windows)
 
-| Model | Params | WF ROC-AUC (mean±std) | WF F1 (mean±std) | WF Acc (mean±std) | WF Brier (mean±std) | Net Sharpe (10 bps) |
+| Model | Params | WF ROC-AUC (mean±std) | WF F1 (mean±std) | WF Acc (mean±std) | WF Brier (mean±std) | Net Sharpe (10 bps)* |
 |---|---:|---:|---:|---:|---:|---:|
 | Majority Baseline | 1 | `0.5000 ± 0.0000` | `0.2265 ± 0.3516` | `0.4996 ± 0.1723` | `0.2536 ± 0.0074` | `0.942 ± 0.806` |
 | Custom 2D GAF-CNN (`2-ch`) | 101,570 | `0.5158 ± 0.0841` | `0.3643 ± 0.2319` | `0.5048 ± 0.0418` | `0.2691 ± 0.0197` | `1.067 ± 0.529` |
 | CIFAR-ResNet-18 (`2-ch`) | 2,795,266 | `0.5615 ± 0.0777` | `0.3975 ± 0.1886` | `0.5385 ± 0.1021` | `0.2987 ± 0.0663` | `0.971 ± 0.510` |
 | Custom 2D GAF-CNN (`3-ch`) | 101,858 | `0.7153 ± 0.1152` | `0.6000 ± 0.1984` | `0.6784 ± 0.1121` | `0.2182 ± 0.0704` | `0.848 ± 0.835` |
+| Trailing 30d Vol Persistence (heuristic) | 0 | `0.7439 ± 0.0490` | `0.7044 ± 0.0625` | `0.6797 ± 0.0927` | `0.2001 ± 0.0249` | `0.570 ± 1.079` |
+| Trailing 5d Vol Persistence (heuristic) | 0 | `0.7561 ± 0.0484` | `0.7022 ± 0.0948` | `0.7208 ± 0.0574` | `0.1934 ± 0.0207` | `0.400 ± 1.512` |
 | 1D-CNN (Raw Log-Returns) | 20,994 | `0.7860 ± 0.0604` | `0.6939 ± 0.1173` | `0.7416 ± 0.0486` | `0.1822 ± 0.0245` | `0.864 ± 0.861` |
 | CIFAR-ResNet-18 (`3-ch`, `bc=32`) | 2,795,554 | `0.7892 ± 0.0453` | `0.6526 ± 0.1177` | `0.7312 ± 0.0743` | `0.1909 ± 0.0487` | `0.689 ± 0.907` |
 | **CIFAR-ResNet-18 (`4-ch shock`, `bc=16 + Cal`)** *(Research)* | **700,578** | **`0.7974 ± 0.0469`** | `0.7177 ± 0.1175` | `0.6952 ± 0.0752` | `0.1821 ± 0.0318` | `0.380 ± 0.844` |
 | **Logistic Regression (`22 tabular`)** *(Production)* | **23** | `0.8045 ± 0.0395` | **`0.7259 ± 0.0783`** | **`0.7481 ± 0.0595`** | **`0.1680 ± 0.0273`** | `0.525 ± 1.582` |
 | LightGBM (`22 tabular`) | ~1,993 | **`0.8076 ± 0.0453`** | `0.7071 ± 0.1350` | `0.7121 ± 0.0744` | `0.1821 ± 0.0289` | `0.446 ± 0.468` |
+
+*\*Note on `Net Sharpe (10 bps)`: Because `volatility_regime` forecasts market turbulence rather than return direction, `Net Sharpe` evaluates a simple risk-off overlay (stay long SPY when predicted `LOW_VOL`, move to cash when predicted `HIGH_VOL`, rebalanced every 5 days with 10 bps turnover cost). Sitting in cash during volatile rebounds lowers Sharpe in strong bull regimes and does not indicate a weak volatility forecast. Also note that `Logistic Regression` beats the 0-parameter `Trailing 5d Vol Persistence` heuristic (`0.7908` pooled AUC) by +4.8 WF AUC points (paired DeLong `p < 0.0001`, 20-day block bootstrap `p = 0.0070` AUC and `p < 0.0001` Brier), confirming genuine multi-feature lift beyond simple volatility persistence.*
 
 ### 4.2 Formal Paired Significance Tests ([`scripts/evaluate_significance.py`](scripts/evaluate_significance.py))
 
@@ -186,21 +190,23 @@ To account for overlapping 5-day horizons and serial return autocorrelation, we 
 | ResNet-18 vs **LogReg** | `-0.0712` (`z = -8.06`, **`p < 0.0001`**) | `-0.0925` (`z = -4.72`, **`p < 0.0001`**) | `-0.0712 [-0.1100, -0.0365]` (**`p < 0.0001`**) | `+0.0333` (**`p < 0.0001`**) | **LogReg decisively wins** |
 | ResNet-18 vs **LightGBM** | `-0.0463` (`z = -5.18`, **`p < 0.0001`**) | `-0.0736` (`z = -3.69`, `p = 0.0002`) | `-0.0463 [-0.0817, -0.0130]` (`p = 0.0070`) | `+0.0193` (`p = 0.0140`) | **LightGBM wins** |
 | **LogReg** vs LightGBM | **`+0.0248`** (`z = +4.45`, **`p < 0.0001`**) | `+0.0190` (`z = +1.53`, `p = 0.1260`) | **`+0.0248 [+0.0034, +0.0488]`** (`p = 0.0260`) | **`-0.0140`** (`p = 0.0090`) | **LogReg wins pooled & Brier** |
+| **LogReg** vs Trailing 30d Persistence | **`+0.0438`** (`z = +5.31`, **`p < 0.0001`**) | **`+0.0541`** (`z = +2.88`, `p = 0.0040`) | **`+0.0438 [+0.0092, +0.0806]`** (`p = 0.0150`) | **`-0.0321`** (**`p < 0.0001`**) | **LogReg decisively wins** |
+| **LogReg** vs Trailing 5d Persistence | **`+0.0331`** (`z = +4.36`, **`p < 0.0001`**) | **`+0.0364`** (`z = +2.16`, `p = 0.0310`) | **`+0.0331 [+0.0103, +0.0576]`** (`p = 0.0070`) | **`-0.0254`** (**`p < 0.0001`**) | **LogReg decisively wins** |
 
 ### 4.3 Engineering Discipline & Parsimony: Why Only `@production` Logistic Regression Runs in the Live UI
 
 A common ML portfolio antipattern is forcing a 700K-parameter deep vision model into a live web app simply because deep learning sounds flashier, even after formal out-of-sample significance testing disproves its advantage. FinSight intentionally follows **production ML engineering parsimony**:
 
 1. **Superior Cross-Regime Calibration (`p < 0.0001`):** Logistic Regression's convex 23-parameter fit remained globally calibrated across all 6 market regimes (`0.8240` pooled AUC > `0.8045` mean-of-folds, `0.1680` Brier, zero random-seed variance), whereas `CIFARResNet18` dropped to `0.7528` pooled AUC (`0.2013` Brier) due to cross-fold probability drift.
-2. **107×–230× Lower CPU Latency:** Serving `@production` Logistic Regression delivers **`0.96 ms` p50 (`1.07 ms` p99, `1,023 req/s`)** compared to `103.2 ms` p50 (`247.1 ms` p99) for ResNet-18 + Grad-CAM + PNG rendering.
-3. **100% Faithful White-Box Explainability:** Every live prediction exposes an exact additive log-odds audit table (verified to `< 1e-8` against `decision_function`):
-
-$$
-\text{logit}(x) = \beta_0 + \sum_{i=1}^{22} \beta_i \tilde{x}_i, \qquad P(\text{HIGH\_VOL} \mid x) = \frac{1}{1 + e^{-\text{logit}(x)}}
-$$
-
-   We never misattribute a neural network's Grad-CAM heatmap to a linear model's forecast.
+2. **Lower CPU Inference Latency:** Serving `@production` Logistic Regression with white-box attributions runs in **`0.96 ms` p50 (`1.07 ms` p99, `1,023 req/s`)**, which is **~2.5× faster** than pure ResNet-18 forward inference (`2.45 ms` p50; `~6×` at p99) and **~7.7× faster** than ResNet-18 + `8×8` Grad-CAM (`7.44 ms` p50). Avoiding server-side Matplotlib PNG rendering (`103.2 ms` p50) removes ~93% of visual-mode overhead.
+3. **100% Faithful White-Box Explainability:** Every live prediction exposes an exact additive log-odds audit table (verified to `< 1e-8` against `decision_function`). We never misattribute a neural network's Grad-CAM heatmap to a linear model's forecast.
 4. **Zero-OOM Cloud Deployment:** Keeping the live Streamlit Community Cloud UI focused on `@production` + Live Drift Telemetry lets the public app run in **`< 120 MB` RAM** using an 8 KB pure-NumPy standalone fallback ([`frontend/production_logreg_weights.json`](frontend/production_logreg_weights.json)) with zero PyTorch container bloat. Meanwhile, the entire GAF + `CIFARResNet18` + thread-safe Grad-CAM stack stays cleanly decoupled in `src/`, `backend/`, and MLflow (`@research-vision`, `ENABLE_RESEARCH_VISION=true|false`) for offline research and API diagnostics.
+
+Exact additive log-odds decomposition used for `@production` white-box attributions:
+
+$$
+\text{logit}(x) = \beta_0 + \sum_{i=1}^{22} \beta_i \tilde{x}_i, \qquad P(\text{HIGH VOL} \mid x) = \frac{1}{1 + e^{-\text{logit}(x)}}
+$$
 
 ---
 
